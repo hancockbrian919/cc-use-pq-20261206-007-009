@@ -1,0 +1,13 @@
+{
+  "name": "venue-access-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.23.4", "npm": "10.9.9" },
+  "scripts": {
+    "start": "node service/main.js",
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/check.js",
+    "acceptance": "node scripts/acceptance.js"
+  }
+}

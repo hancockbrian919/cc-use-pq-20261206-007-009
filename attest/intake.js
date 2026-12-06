@@ -1,6 +1,6 @@
 import { refuse } from '../service/contracts.js';
-import { PLANES } from '../perimeter/registry.js';
 import { commandHash, decodeObservation } from './wire.js';
+import { tryReleaseIfClear } from '../query/clearance-state.js';
 
 export function acceptObservation(ledger, location, controller, envelope, now) {
   const { body, digest } = decodeObservation(controller.key,envelope);
@@ -35,12 +35,6 @@ export function acceptObservation(ledger, location, controller, envelope, now) {
   }
   ledger.saveObservation(body,digest,{ body, signature:envelope.signature },now);
   ledger.audit(row,controller.id,'observed',{ plane:body.plane, phase:body.phase, seq:body.seq, verdict:body.verdict, digest },now);
-  if (body.phase==='remove' && PLANES.every((plane) => {
-    const item = ledger.latest(row.id,plane);
-    return item?.phase==='remove' && item.verdict==='cleared';
-  })) {
-    ledger.closeGrant(row.id,'cleared',now);
-    ledger.audit(row,'desk','allocation_released',{ slot:row.slot, generation:row.generation },now);
-  }
+  tryReleaseIfClear(ledger,row,now);
   return { repeated:false, grant:row.id, sequence:body.seq };
 }

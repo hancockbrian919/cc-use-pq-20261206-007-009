@@ -18,6 +18,8 @@ export function localVenue() {
     secrets.set(id,'Bearer '+token);
     return hash(token);
   }
+  const wardenKey=generateKeyPairSync('ed25519');
+  keys.set('warden',wardenKey);
   const locations=[tasting,kitchen].map((id,index) => ({
     id,cidr:'10.42.'+index+'.0/30',spareSlots:[2],
     purposes:[
@@ -31,14 +33,19 @@ export function localVenue() {
       return [plane,{ id:identity,key:spki(key.publicKey),tokenHash:bearer(identity) }];
     })),
   }));
-  const principals=[
-    ['organizer','dispatcher',[tasting,kitchen]],
-    ['lead','approver',[tasting,kitchen]],
-    ['reviewer','auditor',[tasting,kitchen]],
-    ['presenter','participant',[tasting,kitchen]],
-    ['partner','participant',[tasting,kitchen]],
-    ['visitor','participant',[kitchen]],
-  ].map(([id,role,locations]) => ({ id,role,locations,tokenHash:bearer(id) }));
+  const principalDefs=[
+    ['organizer','dispatcher',[tasting,kitchen],null],
+    ['lead','approver',[tasting,kitchen],null],
+    ['reviewer','auditor',[tasting,kitchen],null],
+    ['presenter','participant',[tasting,kitchen],null],
+    ['partner','participant',[tasting,kitchen],null],
+    ['visitor','participant',[kitchen],null],
+    // Independent qualified isolation duty officer: separate signing key and bearer.
+    ['warden','verifier',[tasting,kitchen],spki(wardenKey.publicKey)],
+  ];
+  const principals=principalDefs.map(([id,role,locIds,key]) => ({
+    id,role,locations:locIds,tokenHash:bearer(id),...(key?{ key }:{}),
+  }));
   const services=[
     { id:'slides',address:'10.21.3.12',port:8443 },
     { id:'schedule',address:'10.21.3.13',port:8443 },
@@ -49,6 +56,7 @@ export function localVenue() {
     authority,
     auth:(id) => secrets.get(id),
     key:(id) => keys.get(id),
+    warden:{ id:'warden', key:wardenKey },
     slides:{ address:services[0].address,port:services[0].port },
     schedule:{ address:services[1].address,port:services[1].port },
     management:{ address:services[2].address,port:services[2].port },

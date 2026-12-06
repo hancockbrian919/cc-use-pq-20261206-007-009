@@ -32,6 +32,42 @@ const routes = [
   route('POST',loc+'/observations',(desk,auth,[location],input) => once(desk.report(auth,location,input))),
   route('GET',loc+'/events',(desk,auth,[location],{ after,limit }) => read(desk.events(auth,location,null,after,limit)),true),
   route('GET',grant+'/events',(desk,auth,[location,id],{ after,limit }) => read(desk.events(auth,location,id,after,limit)),true),
+
+  // Control-side loss, alternative clearance and custody workflow.
+  route('POST',loc+'/control-outages',(desk,auth,[location],input) => once(desk.outage(auth,location,input))),
+  route('GET',loc+'/control-outages',(desk,auth,[location],{ after,limit }) => read(desk.outages(auth,location,after,limit)),true),
+  route('POST',loc+'/custodies',(desk,auth,[location],input) => once(desk.custody(auth,location,input))),
+  route('GET',loc+'/custodies',(desk,auth,[location],{ after,limit }) => read(desk.custodies(auth,location,after,limit)),true),
+  route('POST',loc+'/alt-evidence',(desk,auth,[location],input) => once(desk.altEvidence(auth,location,input))),
+  route('POST',grant+'/alternative',(desk,auth,[location,id],input) =>
+    once(desk.altEvidenceForGrant(auth,location,id,input))),
+  route('GET',grant+'/alternative',(desk,auth,[location,id],{ after,limit }) =>
+    read(desk.alternativeTrail(auth,location,id,after,limit)),true),
+  route('POST',grant+'/alternative/accept',(desk,auth,[location,id],input) =>
+    once(desk.acceptAlternative(auth,location,id,input))),
+  route('POST',grant+'/config-changes',(desk,auth,[location,id],input) =>
+    once(desk.configChange(auth,location,id,input))),
+  route('POST',loc+'/late-reports',(desk,auth,[location],input) => once(desk.lateReport(auth,location,input))),
+  route('GET',loc+'/late-reports',(desk,auth,[location],{ after,limit }) =>
+    read(desk.lateReports(auth,location,after,limit)),true),
+
+  // Vocabulary aliases for the same loss-of-contact workflow operations.
+  route('POST',loc+'/outages',(desk,auth,[location],input) => once(desk.outage(auth,location,input))),
+  route('GET',loc+'/outages',(desk,auth,[location],{ after,limit }) =>
+    read(desk.outages(auth,location,after,limit)),true),
+  route('POST',loc+'/loss-of-contact',(desk,auth,[location],input) => once(desk.outage(auth,location,input))),
+  route('POST',loc+'/custody',(desk,auth,[location],input) => once(desk.custody(auth,location,input))),
+  route('GET',loc+'/custody',(desk,auth,[location],{ after,limit }) =>
+    read(desk.custodies(auth,location,after,limit)),true),
+  route('POST',loc+'/alternative-clearance',(desk,auth,[location],input) =>
+    once(desk.altEvidence(auth,location,input))),
+  route('POST',grant+'/alternative-accept',(desk,auth,[location,id],input) =>
+    once(desk.acceptAlternative(auth,location,id,input))),
+  route('POST',grant+'/configuration-changes',(desk,auth,[location,id],input) =>
+    once(desk.configChange(auth,location,id,input))),
+  route('POST',loc+'/late-report',(desk,auth,[location],input) => once(desk.lateReport(auth,location,input))),
+  route('GET',loc+'/late-report',(desk,auth,[location],{ after,limit }) =>
+    read(desk.lateReports(auth,location,after,limit)),true),
 ];
 
 function extractTarget(url) {

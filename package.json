@@ -8,6 +8,7 @@
     "start": "node service/main.js",
     "test": "node --test tests/*.test.js",
     "build": "node scripts/check.js",
-    "acceptance": "node scripts/acceptance.js"
+    "acceptance": "node scripts/acceptance.js",
+    "alternative": "node scripts/alternative-check.js"
   }
 }

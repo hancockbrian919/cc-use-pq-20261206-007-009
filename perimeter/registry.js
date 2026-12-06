@@ -3,7 +3,7 @@ import { canonical, edPublic, enumValue, fields, hash, hex, identifier, indexed,
 import { includes, ipv4, network, privateRange } from './ip.js';
 
 export const PLANES = ['edge', 'border'];
-const roles = ['dispatcher', 'approver', 'auditor', 'participant'];
+const roles = ['dispatcher', 'approver', 'auditor', 'participant', 'verifier'];
 
 function service(source) {
   fields(source, ['id', 'address', 'port'], 'service');
@@ -43,11 +43,28 @@ function location(source, services) {
 }
 
 function principal(value, locations) {
-  fields(value, ['id', 'role', 'locations', 'tokenHash'], 'principal');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('principal must be an object');
+  for (const key of ['id', 'role', 'locations', 'tokenHash']) {
+    if (!Object.hasOwn(value, key)) invalid('principal requires field: ' + key);
+  }
+  if (Object.keys(value).some((key) => !['id', 'role', 'locations', 'tokenHash', 'key'].includes(key))) {
+    invalid('principal has unsupported fields');
+  }
+  const id = identifier(value.id, 'principal ID');
+  const role = enumValue(value.role, roles, 'role');
   const locationIds = sortedIds(value.locations, 64, 'locations');
   if (locationIds.some((id) => !locations.has(id))) invalid('principal location is unknown');
-  return { id: identifier(value.id, 'principal ID'), role: enumValue(value.role, roles, 'role'),
-    locations: locationIds, tokenHash: hex(value.tokenHash, 'credential digest') };
+  const tokenHash = hex(value.tokenHash, 'credential digest');
+  let keyString = null;
+  let key = null;
+  if (Object.hasOwn(value, 'key') && value.key !== undefined && value.key !== null) {
+    keyString = value.key;
+    key = edPublic(keyString);
+    if (role !== 'verifier') invalid('only an independent verifier principal may carry a signing key');
+  } else if (role === 'verifier') {
+    invalid('verifier principal must carry an independent Ed25519 signing key');
+  }
+  return { id, role, locations: locationIds, tokenHash, keyString, key };
 }
 
 function byId(values) {
@@ -71,21 +88,31 @@ export function readRegistry(config) {
   const principals = list(config.principals, 4, 1024, 'principals').map((value) => principal(value, locations));
   const devices = [...locations.values()].flatMap((value) => [...value.controllers.values()]);
   indexed([...devices, ...principals], ({ id }) => id, 'actor ID');
-  indexed([config.issuer, ...devices.map(({ keyString }) => keyString)], (value) => value, 'signing key');
+  indexed([config.issuer, ...devices.map(({ keyString }) => keyString),
+    ...principals.filter(({ keyString }) => keyString).map(({ keyString }) => keyString)],
+  (value) => value, 'signing key');
   const auth = indexed([...devices, ...principals], ({ tokenHash }) => tokenHash, 'bearer credential');
+  const requiredRoles = ['dispatcher', 'approver', 'auditor', 'participant'];
   for (const { id } of locations.values()) {
-    if (roles.some((role) => !principals.some((item) => item.role === role && item.locations.includes(id)))) {
+    if (requiredRoles.some((role) => !principals.some((item) => item.role === role && item.locations.includes(id)))) {
       invalid('location is missing a required operator or participant role: ' + id);
     }
   }
   const manifest = {
-    issuer: config.issuer, skew, services: byId(services.values()), principals: byId(principals),
+    issuer: config.issuer, skew, services: byId(services.values()),
+    principals: byId(principals).map(({ id, role, locations: assigned, tokenHash, keyString }) => ({
+      id, role, locations: assigned, tokenHash, ...(keyString ? { key: keyString } : {}),
+    })),
     locations: byId(locations.values()).map(({ id, subnet, spareSlots, purposes, controllers }) => ({
       id, subnet, spareSlots, purposes: byId(purposes.values()),
       controllers: [...controllers.values()].map(({ id, plane, tokenHash, keyString }) => ({ id, plane, tokenHash, keyString })),
     })),
   };
-  return { locations, services, auth, issuer, skew, fingerprint: hash(canonical(manifest)) };
+  return {
+    locations, services, auth, issuer, skew,
+    principalById: indexed(principals, (item) => item.id, 'principal'),
+    fingerprint: hash(canonical(manifest)),
+  };
 }
 
 export function authenticate(registry, header) {

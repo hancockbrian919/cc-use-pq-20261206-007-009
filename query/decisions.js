@@ -3,6 +3,8 @@ import { ipv4, privateRange } from '../perimeter/ip.js';
 import { matchEndpoint } from '../perimeter/policy.js';
 import { PLANES } from '../perimeter/registry.js';
 import { signDecision } from '../attest/wire.js';
+import { clearanceView } from './clearance-state.js';
+import { custodyView, outageBrief } from '../admission/alternative.js';
 
 function currentEvidence(ledger, row, plane) {
   const latest = ledger.latest(row.id,plane);
@@ -55,6 +57,8 @@ export function connectDecision(ledger, row, target, now) {
 }
 
 export function inspectGrant(ledger, row, now) {
+  const custodyRow = row.slot ? ledger.activeCustody(row.id) : null;
+  const address = row.policy ? JSON.parse(row.policy).address : null;
   return {
     grant:row.id, location:row.location, subject:row.applicant, terminal:row.terminal,
     request:JSON.parse(row.request), state:row.state, generation:row.generation,
@@ -62,6 +66,9 @@ export function inspectGrant(ledger, row, now) {
     retirement:row.retirement, retiredAt:row.retired_at, closedAt:row.closed_at,
     policy:row.policy?JSON.parse(row.policy):null, fingerprint:row.fingerprint,
     ...readiness(ledger,row,now),
+    clearance: row.slot ? clearanceView(ledger,row) : null,
+    outages: row.slot ? ledger.outagesForGrant(row.id).map((item) => outageBrief(item, address)) : [],
+    custody: custodyRow ? custodyView(custodyRow) : null,
   };
 }
 

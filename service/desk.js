@@ -1,6 +1,10 @@
 import { createPublicKey } from 'node:crypto';
 import { applyAction, drainExpired, openGrant } from '../admission/lifecycle.js';
 import { acceptObservation } from '../attest/intake.js';
+import {
+  acceptAlternative, adjudicateLateReport, alternativeTrail, createCustody, declareOutage,
+  listCustodies, listLateReports, listOutages, registerConfigChange, submitAlternative,
+} from '../admission/alternative.js';
 import { DeskStore } from '../ledger/store.js';
 import { authenticate, locationOf, readRegistry, requireRole } from '../perimeter/registry.js';
 import { grantWork, observationTrail, packetTrail, poolReport, workPage } from '../query/reconcile.js';
@@ -111,6 +115,58 @@ export function createDesk({ config, database, issuer, clock = Date.now }) {
         if (id!==null) grant(loc,id,actor);
         return listAudit(ledger,loc,id,after,size);
       });
+    },
+    outage(token, loc, input) {
+      const [actor,location] = scoped(token,loc,['dispatcher','approver']);
+      return operate(location,(now) => declareOutage(ledger,registry,location,actor,input,now));
+    },
+    outages(token, loc, cursor, limit) {
+      const [,location] = scoped(token,loc,['dispatcher','approver','auditor']);
+      const [after,size] = page(cursor,limit);
+      return operate(location,() => listOutages(ledger,location,after,size));
+    },
+    custody(token, loc, input) {
+      const [actor,location] = scoped(token,loc,['dispatcher','approver']);
+      return operate(location,(now) => createCustody(ledger,registry,location,actor,input,now));
+    },
+    custodies(token, loc, cursor, limit) {
+      const [,location] = scoped(token,loc,['dispatcher','approver','auditor']);
+      const [after,size] = page(cursor,limit);
+      return operate(location,() => listCustodies(ledger,location,after,size));
+    },
+    altEvidence(token, loc, input) {
+      const [actor,location] = scoped(token,loc,['verifier']);
+      return operate(location,(now) => submitAlternative(ledger,registry,location,actor,input,now));
+    },
+    altEvidenceForGrant(token, loc, id, input) {
+      const [actor,location] = scoped(token,loc,['verifier']);
+      const claimed = input?.packet?.body?.grant;
+      if (claimed !== id) refuse(404,'grant_unknown','alternative evidence is not addressed to this grant');
+      return operate(location,(now) => submitAlternative(ledger,registry,location,actor,input,now));
+    },
+    alternativeTrail(token, loc, id, cursor, limit) {
+      const [actor,location] = scoped(token,loc,['dispatcher','approver','auditor']);
+      const [after,size] = page(cursor,limit);
+      return operate(location,() => alternativeTrail(ledger,grant(loc,id,actor),after,size));
+    },
+    acceptAlternative(token, loc, id, input) {
+      const [actor,location] = scoped(token,loc,['approver']);
+      return operate(location,(now) =>
+        acceptAlternative(ledger,registry,location,actor,grant(loc,id,actor),input,now));
+    },
+    configChange(token, loc, id, input) {
+      const [actor,location] = scoped(token,loc,['dispatcher','approver']);
+      return operate(location,(now) =>
+        registerConfigChange(ledger,registry,location,actor,grant(loc,id,actor),input,now));
+    },
+    lateReport(token, loc, input) {
+      const [actor,location] = scoped(token,loc,['dispatcher','approver','auditor']);
+      return operate(location,(now) => adjudicateLateReport(ledger,registry,location,actor,input,now));
+    },
+    lateReports(token, loc, cursor, limit) {
+      const [,location] = scoped(token,loc,['dispatcher','approver','auditor']);
+      const [after,size] = page(cursor,limit);
+      return operate(location,() => listLateReports(ledger,location,after,size));
     },
   };
 }

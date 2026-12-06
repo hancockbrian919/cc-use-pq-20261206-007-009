@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { integer, refuse, RequestProblem } from '../service/contracts.js';
-import { schema } from './schema.js';
+import { schema, migrationV2, schemaVersion } from './schema.js';
 
 export class DeskStore {
   #db;
@@ -17,8 +17,15 @@ export class DeskStore {
           if (other) throw new Error('database does not belong to this application');
           this.#db.exec(schema);
           this.#stmt('INSERT INTO controller_state VALUES(1,?,0)').run(fingerprint);
-          this.#db.exec('PRAGMA user_version=1');
-        } else if (version !== 1 || this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
+          this.#db.exec('PRAGMA user_version=' + schemaVersion);
+        } else if (version === 1) {
+          if (this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
+            throw new Error('ledger version or trusted registry differs from the existing database');
+          }
+          this.#db.exec(migrationV2);
+          this.#db.exec('PRAGMA user_version=' + schemaVersion);
+        } else if (version !== schemaVersion ||
+            this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
           throw new Error('ledger version or trusted registry differs from the existing database');
         }
       });
@@ -208,5 +215,154 @@ export class DeskStore {
         .all(location, applicant, cursor, size);
     }
     return this.#stmt('SELECT rowid, * FROM grants WHERE location=? AND rowid>? ORDER BY rowid LIMIT ?').all(location,cursor,size);
+  }
+
+  // ---- control-side loss of contact -------------------------------------------------
+  saveOutage(r) {
+    this.#stmt(`
+      INSERT INTO outages(id,location,grant_id,slot,generation,plane,controller_id,reason,request_id,actor,at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    `).run(r.id,r.location,r.grant,r.slot,r.generation,r.plane,r.controller,r.reason,r.requestId,r.actor,r.at);
+  }
+
+  outageForScope(grant, plane) {
+    return this.#stmt('SELECT * FROM outages WHERE grant_id=? AND plane=? ORDER BY serial DESC LIMIT 1').get(grant, plane);
+  }
+
+  outageByRequest(grant, actor, requestId) {
+    return this.#stmt('SELECT * FROM outages WHERE grant_id=? AND actor=? AND request_id=?')
+      .get(grant, actor, requestId);
+  }
+
+  outagesForGrant(grant) {
+    return this.#stmt('SELECT * FROM outages WHERE grant_id=? ORDER BY serial').all(grant);
+  }
+
+  outagePage(location, cursor, limit) {
+    return this.#stmt('SELECT * FROM outages WHERE location=? AND serial>? ORDER BY serial LIMIT ?')
+      .all(location, cursor, limit);
+  }
+
+  // ---- port custody -----------------------------------------------------------------
+  saveCustody(r, receipt) {
+    this.#stmt(`
+      INSERT INTO custodies(id,location,grant_id,slot,generation,address,custodian,reason,request_id,actor,status,receipt,started_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?, 'held', ?, ?)
+    `).run(r.id,r.location,r.grant,r.slot,r.generation,r.address,r.custodian,r.reason,r.requestId,r.actor,
+      receipt === undefined ? null : JSON.stringify(receipt), r.at);
+  }
+
+  custodyByRequest(grant, actor, requestId) {
+    return this.#stmt('SELECT * FROM custodies WHERE grant_id=? AND actor=? AND request_id=?')
+      .get(grant, actor, requestId);
+  }
+
+  activeCustody(grant) {
+    return this.#stmt("SELECT * FROM custodies WHERE grant_id=? AND status='held' ORDER BY serial DESC LIMIT 1").get(grant);
+  }
+
+  custodiesForGrant(grant) {
+    return this.#stmt('SELECT * FROM custodies WHERE grant_id=? ORDER BY serial').all(grant);
+  }
+
+  custodyPage(location, cursor, limit) {
+    return this.#stmt('SELECT * FROM custodies WHERE location=? AND serial>? ORDER BY serial LIMIT ?')
+      .all(location, cursor, limit);
+  }
+
+  // ---- alternative independent evidence ---------------------------------------------
+  saveAltEvidence(r, packet) {
+    this.#stmt(`
+      INSERT INTO alt_evidence(id,location,grant_id,slot,generation,plane,inspector,seq,phase,verdict,
+        observed_at,received_at,digest,packet)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(r.id,r.location,r.grant,r.slot,r.generation,r.plane,r.inspector,r.seq,r.phase,r.verdict,
+      r.at, r.receivedAt, r.digest, JSON.stringify(packet));
+    return this.altById(r.id);
+  }
+
+  altById(id) {
+    return this.#stmt('SELECT * FROM alt_evidence WHERE id=?').get(id);
+  }
+
+  altBySeq(grant, plane, inspector, seq) {
+    return this.#stmt('SELECT * FROM alt_evidence WHERE grant_id=? AND plane=? AND inspector=? AND seq=?')
+      .get(grant, plane, inspector, seq);
+  }
+
+  latestAlt(grant, plane) {
+    return this.#stmt('SELECT * FROM alt_evidence WHERE grant_id=? AND plane=? ORDER BY serial DESC LIMIT 1').get(grant, plane);
+  }
+
+  latestAltByInspector(grant, plane, inspector) {
+    return this.#stmt('SELECT * FROM alt_evidence WHERE grant_id=? AND plane=? AND inspector=? ORDER BY serial DESC LIMIT 1')
+      .get(grant, plane, inspector);
+  }
+
+  latestAcceptedAlt(grant, plane) {
+    return this.#stmt("SELECT * FROM alt_evidence WHERE grant_id=? AND plane=? AND accepted_at IS NOT NULL ORDER BY serial DESC LIMIT 1")
+      .get(grant, plane);
+  }
+
+  altTrail(grant, cursor, limit) {
+    return this.#stmt('SELECT * FROM alt_evidence WHERE grant_id=? AND serial>? ORDER BY serial LIMIT ?')
+      .all(grant, cursor, limit);
+  }
+
+  markAltAccepted(serial, actor, requestId, at) {
+    this.#stmt('UPDATE alt_evidence SET accepted_at=?, accepted_by=?, accept_request_id=? WHERE serial=?')
+      .run(at, actor, requestId, serial);
+  }
+
+  // ---- configuration change that may invalidate surviving evidence --------------------
+  saveConfigChange(r) {
+    this.#stmt(`
+      INSERT INTO config_changes(id,location,grant_id,slot,generation,plane,kind,detail,request_id,actor,at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    `).run(r.id,r.location,r.grant,r.slot,r.generation,r.plane,r.kind,r.detail,r.requestId,r.actor,r.at);
+  }
+
+  configChangeByRequest(grant, actor, requestId) {
+    return this.#stmt('SELECT * FROM config_changes WHERE grant_id=? AND actor=? AND request_id=?')
+      .get(grant, actor, requestId);
+  }
+
+  configChangeById(id) {
+    return this.#stmt('SELECT * FROM config_changes WHERE id=?').get(id);
+  }
+
+  latestConfigChange(grant, plane) {
+    return this.#stmt('SELECT * FROM config_changes WHERE grant_id=? AND plane IN (?, \'both\') ORDER BY serial DESC LIMIT 1')
+      .get(grant, plane);
+  }
+
+  configChangePage(grant, cursor, limit) {
+    return this.#stmt('SELECT * FROM config_changes WHERE grant_id=? AND serial>? ORDER BY serial LIMIT ?')
+      .all(grant, cursor, limit);
+  }
+
+  // ---- late original-controller reports ---------------------------------------------
+  saveLateReport(r, packet, adjudication) {
+    this.#stmt(`
+      INSERT INTO late_reports(id,location,grant_id,plane,generation,digest,packet,adjudication,actor,arrived_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)
+    `).run(r.id,r.location,r.grant,r.plane,r.generation,r.digest,JSON.stringify(packet),
+      JSON.stringify(adjudication),r.actor,r.at);
+  }
+
+  lateByDigest(digest) {
+    return this.#stmt('SELECT * FROM late_reports WHERE digest=?').get(digest);
+  }
+
+  lateReportPage(location, cursor, limit) {
+    return this.#stmt('SELECT * FROM late_reports WHERE location=? AND serial>? ORDER BY serial LIMIT ?')
+      .all(location, cursor, limit);
+  }
+
+  occupantAtSlot(location, slot) {
+    return this.#stmt(`
+      SELECT * FROM grants WHERE location=? AND slot=? AND state IN ('installing','retiring')
+      ORDER BY rowid DESC LIMIT 1
+    `).get(location, slot);
   }
 }

@@ -38,6 +38,12 @@ export function addressAt(subnet, slot) {
   return formatIpv4(subnet.first + slot);
 }
 
+export function slotAt(subnet, address) {
+  const slot = ipv4(address) - subnet.first;
+  integer(slot, 1, subnet.hosts, 'address slot');
+  return slot;
+}
+
 export function includes(subnet, address) {
   const ip = ipv4(address);
   return ip >= subnet.first && ip <= subnet.last;
